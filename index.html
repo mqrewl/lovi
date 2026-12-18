@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Лови!</title>
+<meta name="claude:search" content="Игра для кошек на сенсорном экране: по тёмному экрану бегают жучки, мышки и бабочки, их нужно ловить лапой. Есть писк и вспышки при поимке, следы лап. Похожа на приложения Game for Cats и Cat Fishing.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#0b1630;--ui:#e9f0ff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{height:100%;margin:0;background:var(--bg);overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+[hidden]{display:none!important}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;justify-content:center;padding:10px 10px calc(10px + env(safe-area-inset-bottom,0px));opacity:.35}
+#bar button{background:transparent;color:var(--ui);border:1px solid var(--ui);border-radius:20px;padding:8px 16px;font-size:15px}
+#bar button:focus-visible{outline:2px solid #ffd84a}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:var(--bg);color:var(--ui);text-align:center;padding:24px}
+#start h1{font-size:34px;margin:0;font-weight:700}
+#start p{margin:0;max-width:30ch;line-height:1.4;opacity:.8}
+#go{background:#ffd84a;color:#0b1630;border:0;border-radius:28px;padding:14px 34px;font-size:20px;font-weight:700}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="start">
+  <h1>Лови!</h1>
+  <p>Положите телефон или планшет перед котом. Нажмите «Играть» и отойдите: добыча побежит сама.</p>
+  <button id="go">Играть</button>
+</div>
+<div id="bar" hidden>
+  <button id="snd">Звук: вкл</button>
+  <button id="cnt">Добыча: 3</button>
+  <button id="stop">Стоп</button>
+</div>
+<script>
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let W,H,dpr;
+function fit(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',fit);fit();
+
+const KINDS=[
+ {e:'🐭',size:56,speed:[170,300],pause:[.3,1.1],squeak:[900,1500]},
+ {e:'🪲',size:44,speed:[110,220],pause:[.2,.8],squeak:[500,800]},
+ {e:'🦋',size:58,speed:[90,170],pause:[0,.2],squeak:[1300,1900],flutter:true},
+ {e:'🐜',size:34,speed:[200,360],pause:[.1,.5],squeak:[1600,2200]}
+];
+const rnd=(a,b)=>a+Math.random()*(b-a);
+let prey=[],parts=[],paws=[],count=3,sound=true,running=false,audio=null,caught=0;
+
+function spawn(old){
+  const k=KINDS[Math.floor(Math.random()*KINDS.length)];
+  const side=Math.floor(Math.random()*4),m=40;
+  let x,y;
+  if(side==0){x=-m;y=rnd(0,H)}else if(side==1){x=W+m;y=rnd(0,H)}else if(side==2){x=rnd(0,W);y=-m}else{x=rnd(0,W);y=H+m}
+  const a=Math.atan2(H/2-y,W/2-x)+rnd(-.5,.5);
+  const p={k,x,y,a,v:rnd(...k.speed),state:'move',t:rnd(.6,1.8),life:0,alive:true,wob:Math.random()*6};
+  if(old)prey[prey.indexOf(old)]=p;else prey.push(p);
+}
+function setCount(n){count=n;while(prey.length<count)spawn();while(prey.length>count)prey.pop();document.getElementById('cnt').textContent='Добыча: '+count}
+
+function beep(range){
+  if(!sound||!audio)return;
+  const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime;
+  o.type='triangle';o.frequency.setValueAtTime(rnd(...range),t);o.frequency.exponentialRampToValueAtTime(rnd(...range)*1.4,t+.09);
+  g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.18,t+.01);g.gain.exponentialRampToValueAtTime(.0001,t+.16);
+  o.connect(g).connect(audio.destination);o.start(t);o.stop(t+.18);
+}
+function burst(x,y){
+  for(let i=0;i<16;i++){const a=Math.random()*6.28,s=rnd(80,320);parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,l:.55,c:['#ffd84a','#7be0a4','#8fd3ff','#ffffff'][i%4],r:rnd(3,7)})}
+}
+
+function hit(x,y){
+  paws.push({x,y,l:.9});
+  let best=null,bd=1e9;
+  for(const p of prey){const d=Math.hypot(p.x-x,p.y-y);if(d<p.k.size*1.1+30&&d<bd){best=p;bd=d}}
+  if(best){
+    beep(best.k.squeak);burst(best.x,best.y);caught++;
+    const old=best;old.alive=false;
+    setTimeout(()=>{if(running&&prey.includes(old))spawn(old)},rnd(500,1400));
+  }else if(sound&&audio){beep([180,260])}
+}
+cv.addEventListener('pointerdown',e=>{e.preventDefault();hit(e.clientX,e.clientY)});
+cv.addEventListener('pointermove',e=>{if(e.buttons||e.pointerType=='touch')paws.push({x:e.clientX,y:e.clientY,l:.4})});
+
+let last=0;
+function step(ts){
+  if(!running)return;
+  const dt=Math.min((ts-last)/1000||0,.05);last=ts;
+  ctx.fillStyle='#0b1630';ctx.fillRect(0,0,W,H);
+
+  for(const p of paws){p.l-=dt;ctx.globalAlpha=Math.max(p.l,0);ctx.fillStyle='#8fd3ff';ctx.beginPath();ctx.arc(p.x,p.y,16,0,6.28);ctx.fill()}
+  paws=paws.filter(p=>p.l>0);ctx.globalAlpha=1;
+
+  for(const p of prey){
+    if(!p.alive)continue;
+    p.life+=dt;p.t-=dt;
+    if(p.t<=0){
+      if(p.state=='move'){p.state='pause';p.t=rnd(...p.k.pause)}
+      else{p.state='move';p.t=rnd(.5,1.7);p.v=rnd(...p.k.speed);p.a+=rnd(-1.3,1.3)}
+    }
+    if(p.state=='move'){
+      if(p.k.flutter){p.wob+=dt*6;p.a+=Math.sin(p.wob)*dt*3}
+      p.x+=Math.cos(p.a)*p.v*dt;p.y+=Math.sin(p.a)*p.v*dt;
+      const m=30;
+      if(p.life>1.5){
+        if(p.x<m){p.a=rnd(-1,1)}if(p.x>W-m){p.a=Math.PI+rnd(-1,1)}
+        if(p.y<m){p.a=Math.PI/2+rnd(-1,1)}if(p.y>H-m){p.a=-Math.PI/2+rnd(-1,1)}
+        p.x=Math.min(Math.max(p.x,-10),W+10);p.y=Math.min(Math.max(p.y,-10),H+10);
+      }
+    }
+    ctx.save();ctx.translate(p.x,p.y);
+    ctx.rotate(p.a+Math.PI/2+(p.k.e=='🦋'?0:0));
+    if(p.state=='pause'&&!p.k.flutter)ctx.rotate(Math.sin(p.life*30)*.08);
+    ctx.font=p.k.size+'px serif';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillText(p.k.e,0,0);ctx.restore();
+  }
+
+  for(const q of parts){q.l-=dt;q.x+=q.vx*dt;q.y+=q.vy*dt;q.vx*=.94;q.vy*=.94;ctx.globalAlpha=Math.max(q.l*1.8,0);ctx.fillStyle=q.c;ctx.beginPath();ctx.arc(q.x,q.y,q.r,0,6.28);ctx.fill()}
+  parts=parts.filter(q=>q.l>0);ctx.globalAlpha=1;
+  requestAnimationFrame(step);
+}
+
+function start(){
+  if(!audio){try{audio=new (window.AudioContext||window.webkitAudioContext)()}catch(e){audio=null}}
+  if(audio&&audio.state=='suspended')audio.resume();
+  document.getElementById('start').hidden=true;document.getElementById('bar').hidden=false;
+  prey=[];setCount(count);running=true;last=performance.now();requestAnimationFrame(step);
+  try{const r=document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen();if(r&&r.catch)r.catch(()=>{})}catch(e){}
+}
+document.getElementById('go').onclick=start;
+document.getElementById('snd').onclick=e=>{sound=!sound;e.target.textContent='Звук: '+(sound?'вкл':'выкл')};
+document.getElementById('cnt').onclick=()=>setCount(count%5+1);
+document.getElementById('stop').onclick=()=>{running=false;document.getElementById('bar').hidden=true;document.getElementById('start').hidden=false;try{document.fullscreenElement&&document.exitFullscreen()}catch(e){}};
+</script>
+</body>
+</html>
